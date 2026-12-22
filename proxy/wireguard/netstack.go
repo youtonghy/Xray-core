@@ -88,15 +88,29 @@ func (tun *netTun) Events() <-chan tun.Event {
 	return tun.events
 }
 
-func (tun *netTun) Read(buf [][]byte, sizes []int, offset int) (int, error) {
+func (tun *netTun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	if len(bufs) == 0 {
+		return 0, nil
+	}
 	select {
 	case packet := <-tun.packets:
-		sizes[0] = copy(buf[0][offset:], packet.Bytes())
+		sizes[0] = copy(bufs[0][offset:], packet.Bytes())
 		packet.Release()
-		return 1, nil
 	case <-tun.closed:
 		return 0, os.ErrClosed
 	}
+	n := 1
+	for n < len(bufs) {
+		select {
+		case packet := <-tun.packets:
+			sizes[n] = copy(bufs[n][offset:], packet.Bytes())
+			packet.Release()
+			n++
+		default:
+			return n, nil
+		}
+	}
+	return n, nil
 }
 
 func (tun *netTun) Write(buf [][]byte, offset int) (int, error) {
@@ -153,7 +167,7 @@ func (tun *netTun) MTU() (int, error) {
 }
 
 func (tun *netTun) BatchSize() int {
-	return 1
+	return batchSize()
 }
 
 func (tun *netTun) DialUDPAddrPort(laddr, raddr netip.AddrPort) (net.Conn, error) {
